@@ -185,6 +185,9 @@ Use bounded reads first:
 
 - X home feed: `social_get_feed` with `platform: "x"`, `feed: "home"`
 - X list: `social_get_feed` with `platform: "x"`, `feed: "list:<id>"`
+- X inbox: `social_get_inbox` with `platform: "x"`
+- X conversation: `social_get_conversation` with `platform: "x"` and exactly
+  one of `profile_id` or `thread_id`
 - Reddit community: `social_get_feed` with `platform: "reddit"`,
   `feed: "<subreddit>"`
 - LinkedIn home feed: `social_get_feed` with `platform: "linkedin"`,

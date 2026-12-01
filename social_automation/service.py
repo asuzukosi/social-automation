@@ -139,9 +139,11 @@ class SocialService:
             platform, lambda: self._adapter(platform).get_thread(post_id, limit)
         )
 
-    async def get_inbox(self, platform: Platform, limit: int) -> ReadResult:
+    async def get_inbox(
+        self, platform: Platform, limit: int, cursor: str | None = None
+    ) -> ReadResult:
         adapter = self._messaging_adapter(platform, "get_inbox")
-        return await self._read(platform, lambda: adapter.get_inbox(limit))
+        return await self._read(platform, lambda: adapter.get_inbox(limit, cursor))
 
     async def get_conversation(
         self, platform: Platform, profile_id: str | None, thread_id: str | None, index: int
