@@ -107,8 +107,7 @@ class LinkedInBrowserActions:
         if not submitted:
             return self._unknown("The invite dialog could not be submitted")
 
-        await self._navigator._navigate_to_page(person_profile_url(username, "/"))
-        if await self._profile_offers(_PENDING_NAME):
+        if await self._shows_pending(username):
             return {
                 **fallback,
                 "status": "connected",
@@ -117,6 +116,16 @@ class LinkedInBrowserActions:
                 "note_sent": note_sent,
             }
         return self._unknown("Submitted the invite dialog, but the profile does not show Pending")
+
+    async def _shows_pending(self, username: str) -> bool:
+        # the top card can still render the old state right after a send
+        for attempt in range(2):
+            if attempt:
+                await asyncio.sleep(3.0)
+            await self._navigator._navigate_to_page(person_profile_url(username, "/"))
+            if await self._profile_offers(_PENDING_NAME):
+                return True
+        return False
 
     async def _connect_name(self) -> re.Pattern[str]:
         # sidebar cards are labelled "Invite <someone else> to connect", so only
