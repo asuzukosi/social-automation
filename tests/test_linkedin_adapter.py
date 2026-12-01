@@ -1,6 +1,5 @@
 """LinkedIn routing tests that never open a browser."""
 
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -32,87 +31,60 @@ async def test_linkedin_reaction_confirmation_requires_observed_state(monkeypatc
     assert observed is True
 
 
-async def test_linkedin_more_menu_connect_opens_invite_dialog(monkeypatch) -> None:
-    page = SimpleNamespace()
-    navigator = SimpleNamespace(_navigate_to_page=AsyncMock())
-    workflow = SimpleNamespace(_open_more_menu=AsyncMock(return_value=True))
-    actions = LinkedInBrowserActions(SimpleNamespace(page=page), navigator)
-    monkeypatch.setattr(actions, "_click_visible_connect", AsyncMock(return_value=True))
-
-    opened = await actions._open_more_connect(workflow, "reader")
-
-    assert opened is True
-    navigator._navigate_to_page.assert_awaited_once_with(
-        "https://www.linkedin.com/in/reader/"
-    )
-    workflow._open_more_menu.assert_awaited_once_with()
-
-
-async def test_linkedin_more_menu_accepts_connect_button_role(monkeypatch) -> None:
-    missing_menuitem = SimpleNamespace(count=AsyncMock(return_value=0))
-    connect = SimpleNamespace(
-        count=AsyncMock(return_value=1),
-        nth=Mock(),
-        is_visible=AsyncMock(return_value=True),
-        click=AsyncMock(),
-    )
-    connect.nth.return_value = connect
-    page = SimpleNamespace(
-        get_by_role=Mock(side_effect=[missing_menuitem, connect])
-    )
-
-    @asynccontextmanager
-    async def available(element, timeout=8000):
-        del timeout
-        yield element
-
-    monkeypatch.setattr(
-        "social_automation.platforms.linkedin.browser_actions.linkedin_element",
-        available,
-    )
-    actions = LinkedInBrowserActions(SimpleNamespace(page=page), SimpleNamespace())
-
-    clicked = await actions._click_visible_connect()
-
-    assert clicked is True
-    page.get_by_role.assert_any_call("button", name="Connect", exact=True)
-    connect.click.assert_awaited_once()
-
-
-async def test_linkedin_more_menu_connect_verifies_pending_state(monkeypatch) -> None:
+def _connect_actions() -> tuple[LinkedInBrowserActions, SimpleNamespace, AsyncMock]:
     submit = AsyncMock(return_value=(True, True, None))
-    signals = SimpleNamespace()
-    read_profile = AsyncMock(return_value={"sections": {"main_profile": "Reader"}})
-    read_signals = AsyncMock(return_value=signals)
-    extractor = SimpleNamespace(
-        _connection=SimpleNamespace(
-            _submit_invite_dialog=submit,
-            _read_main_profile=read_profile,
-            _read_action_signals=read_signals,
-        ),
-    )
-    actions = LinkedInBrowserActions(
-        SimpleNamespace(page=SimpleNamespace()),
-        SimpleNamespace(),
-    )
-    monkeypatch.setattr(actions, "_open_more_connect", AsyncMock(return_value=True))
-    monkeypatch.setattr(
-        "social_automation.platforms.linkedin.browser_actions.connection.detect_connection_state",
-        Mock(return_value="pending"),
-    )
+    navigator = SimpleNamespace(_navigate_to_page=AsyncMock())
+    actions = LinkedInBrowserActions(SimpleNamespace(page=SimpleNamespace()), navigator)
+    return actions, navigator, submit
 
-    result = await actions.connect_from_more(
-        extractor,
-        "reader",
-        "hello",
-        {"status": "connect_unavailable"},
+
+async def test_linkedin_connect_sends_through_invite_link_and_sees_pending(monkeypatch) -> None:
+    actions, navigator, submit = _connect_actions()
+    monkeypatch.setattr(actions, "_connect_name", AsyncMock(return_value=None))
+    monkeypatch.setattr(actions, "_profile_offers", AsyncMock(side_effect=[True, True]))
+    extractor = SimpleNamespace(_connection=SimpleNamespace(_submit_invite_dialog=submit))
+
+    result = await actions.connect_through_invite_link(
+        extractor, "reader", "hello", {"status": "pending"}
     )
 
     assert result["status"] == "connected"
     assert result["note_sent"] is True
     submit.assert_awaited_once_with("hello")
-    read_profile.assert_awaited_once_with("reader")
-    read_signals.assert_awaited_once_with("reader")
+    navigator._navigate_to_page.assert_any_await(
+        "https://www.linkedin.com/preload/custom-invite/?vanityName=reader"
+    )
+
+
+async def test_linkedin_connect_sends_nothing_when_the_profile_offers_no_connect(
+    monkeypatch,
+) -> None:
+    actions, _, submit = _connect_actions()
+    monkeypatch.setattr(actions, "_connect_name", AsyncMock(return_value=None))
+    monkeypatch.setattr(actions, "_profile_offers", AsyncMock(return_value=False))
+    extractor = SimpleNamespace(_connection=SimpleNamespace(_submit_invite_dialog=submit))
+    fallback = {"status": "pending"}
+
+    result = await actions.connect_through_invite_link(extractor, "reader", "hello", fallback)
+
+    assert result == fallback
+    submit.assert_not_awaited()
+
+
+async def test_linkedin_connect_name_ignores_other_peoples_invites() -> None:
+    heading = SimpleNamespace(
+        first=SimpleNamespace(
+            count=AsyncMock(return_value=1), inner_text=AsyncMock(return_value="Ada Reader")
+        )
+    )
+    page = SimpleNamespace(locator=Mock(return_value=heading))
+    actions = LinkedInBrowserActions(SimpleNamespace(page=page), SimpleNamespace())
+
+    name = await actions._connect_name()
+
+    assert name.match("Invite Ada Reader to connect")
+    assert name.match("Connect")
+    assert not name.match("Invite Someone Else to connect")
 
 
 async def test_create_post_routes_to_imported_runtime() -> None:
