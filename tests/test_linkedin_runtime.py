@@ -168,13 +168,15 @@ async def test_linkedin_runtime_routes_imported_operations(
     method.assert_awaited_once_with(*expected_args, **expected_kwargs)
 
 
-async def test_linkedin_runtime_uses_more_menu_connect_fallback(monkeypatch) -> None:
-    unavailable = {"status": "connect_unavailable"}
-    connect = AsyncMock(return_value=unavailable)
+@pytest.mark.parametrize("status", ["connect_unavailable", "pending"])
+async def test_linkedin_runtime_sends_through_invite_link_when_package_cannot(
+    monkeypatch, status: str
+) -> None:
+    package_result = {"status": status}
+    connect = AsyncMock(return_value=package_result)
     extractor = SimpleNamespace(connect_with_person=connect)
     actions = SimpleNamespace(
-        connect_from_top_card=AsyncMock(return_value=unavailable),
-        connect_from_more=AsyncMock(return_value={"status": "connected"}),
+        connect_through_invite_link=AsyncMock(return_value={"status": "connected"})
     )
     prepare_read_runtime(monkeypatch, extractor)
     monkeypatch.setattr(
@@ -189,37 +191,9 @@ async def test_linkedin_runtime_uses_more_menu_connect_fallback(monkeypatch) -> 
 
     assert result == {"status": "connected"}
     connect.assert_awaited_once_with("reader", note="hello")
-    actions.connect_from_more.assert_awaited_once_with(
-        extractor,
-        "reader",
-        "hello",
-        unavailable,
+    actions.connect_through_invite_link.assert_awaited_once_with(
+        extractor, "reader", "hello", package_result
     )
-
-
-async def test_linkedin_runtime_connects_from_top_card_when_package_reads_pending(
-    monkeypatch,
-) -> None:
-    pending = {"status": "pending"}
-    extractor = SimpleNamespace(connect_with_person=AsyncMock(return_value=pending))
-    actions = SimpleNamespace(
-        connect_from_top_card=AsyncMock(return_value={"status": "connected"}),
-        connect_from_more=AsyncMock(),
-    )
-    prepare_read_runtime(monkeypatch, extractor)
-    monkeypatch.setattr(
-        "social_automation.platforms.linkedin.runtime.LinkedInRuntime._actions",
-        AsyncMock(return_value=actions),
-    )
-
-    result = await LinkedInRuntime().call(
-        "connect_with_person",
-        {"linkedin_username": "reader", "note": "hello"},
-    )
-
-    assert result == {"status": "connected"}
-    actions.connect_from_top_card.assert_awaited_once_with(extractor, "reader", "hello", pending)
-    actions.connect_from_more.assert_not_awaited()
 
 
 @pytest.mark.parametrize(

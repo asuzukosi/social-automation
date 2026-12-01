@@ -109,16 +109,15 @@ class LinkedInRuntime:
                     str(arguments["linkedin_username"]), note=self._optional(arguments, "note")
                 )
                 if result.get("status") in {"connect_unavailable", "pending"}:
+                    # the package reads state from link layout, which misses
+                    # today's Connect controls on the top card and in More
                     actions = await self._actions()
-                    username = str(arguments["linkedin_username"])
-                    note = self._optional(arguments, "note")
-                    # the package reads pending from link layout, which misses
-                    # today's top-card Connect button
-                    result = await actions.connect_from_top_card(
-                        extractor, username, note, cast(dict[str, Any], result)
+                    return await actions.connect_through_invite_link(
+                        extractor,
+                        str(arguments["linkedin_username"]),
+                        self._optional(arguments, "note"),
+                        cast(dict[str, Any], result),
                     )
-                    if result.get("status") == "connect_unavailable":
-                        return await actions.connect_from_more(extractor, username, note, result)
                 return cast(dict[str, Any], result)
             if name == "send_message":
                 result = await extractor.send_message(

@@ -7,9 +7,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import quote_plus
 
-import linkedin_mcp_server.linkedin.connection as connection
 from linkedin_mcp_server.core.destination import linkedin_element
-from linkedin_mcp_server.core.exceptions import OffLinkedInLandingError
 from linkedin_mcp_server.linkedin.identifiers import (
     normalize_person_identifier,
     person_profile_url,
@@ -19,8 +17,6 @@ from linkedin_mcp_server.linkedin.session import PageSession
 
 from social_automation.platforms.linkedin.urls import validate_post_url
 
-# the top card's own controls; sidebar cards say "Invite <someone else> to connect"
-_CONNECT_NAME = re.compile(r"^(Connect|Invite .+ to connect)$")
 _PENDING_NAME = re.compile(r"^(Pending|Withdraw invitation.*|Pending, click to withdraw.*)$", re.I)
 
 
@@ -83,44 +79,7 @@ class LinkedInBrowserActions:
                 return self._unknown("Reaction click was submitted but could not be verified")
         return self._confirmed(post_url, "Reaction observed on the post")
 
-    async def connect_from_more(
-        self,
-        extractor: Any,
-        username: str,
-        note: str | None,
-        fallback: dict[str, Any],
-    ) -> dict[str, Any]:
-        username = normalize_person_identifier(username)
-        workflow = extractor._connection
-        if not await self._open_more_connect(workflow, username):
-            return fallback
-
-        submitted, note_sent, limit_message = await workflow._submit_invite_dialog(note)
-        if limit_message is not None:
-            return {
-                **fallback,
-                "status": "custom_note_limit_reached",
-                "message": limit_message,
-                "note_sent": False,
-            }
-        if not submitted:
-            return fallback
-
-        await workflow._read_main_profile(username)
-        signals = await workflow._read_action_signals(username)
-        state = connection.detect_connection_state(signals)
-        if state in {"pending", "already_connected"}:
-            return {
-                **fallback,
-                "status": "connected",
-                "message": f"Connection request sent. State after send: {state}.",
-                "note_sent": note_sent,
-            }
-        return self._unknown(
-            "Submitted the invite dialog, but the updated connection state could not be verified"
-        )
-
-    async def connect_from_top_card(
+    async def connect_through_invite_link(
         self,
         extractor: Any,
         username: str,
@@ -130,8 +89,8 @@ class LinkedInBrowserActions:
         username = normalize_person_identifier(username)
         workflow = extractor._connection
         await self._navigator._navigate_to_page(person_profile_url(username, "/"))
-        card = self._session.page.locator("main section").first
-        if not await self._card_has_control(card, _CONNECT_NAME):
+        connect = await self._connect_name()
+        if not await self._profile_offers(connect):
             return fallback
 
         await self._navigator._navigate_to_page(
@@ -149,8 +108,7 @@ class LinkedInBrowserActions:
             return self._unknown("The invite dialog could not be submitted")
 
         await self._navigator._navigate_to_page(person_profile_url(username, "/"))
-        card = self._session.page.locator("main section").first
-        if await self._card_has_control(card, _PENDING_NAME):
+        if await self._profile_offers(_PENDING_NAME):
             return {
                 **fallback,
                 "status": "connected",
@@ -158,38 +116,37 @@ class LinkedInBrowserActions:
                 "message": "Connection request sent. The profile now shows Pending.",
                 "note_sent": note_sent,
             }
-        return self._unknown(
-            "Submitted the invite dialog, but the profile does not show Pending yet"
-        )
+        return self._unknown("Submitted the invite dialog, but the profile does not show Pending")
+
+    async def _connect_name(self) -> re.Pattern[str]:
+        # sidebar cards are labelled "Invite <someone else> to connect", so only
+        # a bare "Connect" or one naming this profile's person counts
+        heading = self._session.page.locator("main h1, main h2").first
+        name = (await heading.inner_text()).strip() if await heading.count() else ""
+        invite = f"|Invite {re.escape(name)} to connect" if name else ""
+        return re.compile(f"^(Connect{invite})$")
+
+    async def _profile_offers(self, name: re.Pattern[str]) -> bool:
+        """The profile's own actions include a control with this name, on the
+        top card or behind its More menu."""
+        page = self._session.page
+        if await self._visible_control(page.locator("main"), name, ("button", "link")):
+            return True
+        more = page.locator("main button[aria-label='More']").first
+        if not await more.count():
+            return False
+        await more.click()
+        try:
+            return await self._visible_control(page, name, ("menuitem",))
+        finally:
+            await page.keyboard.press("Escape")
 
     @staticmethod
-    async def _card_has_control(card: Any, name: re.Pattern[str]) -> bool:
-        for role in ("button", "link"):
-            locator = card.get_by_role(role, name=name)
+    async def _visible_control(scope: Any, name: re.Pattern[str], roles: tuple[str, ...]) -> bool:
+        for role in roles:
+            locator = scope.get_by_role(role, name=name)
             for index in range(await locator.count()):
                 if await locator.nth(index).is_visible():
-                    return True
-        return False
-
-    async def _open_more_connect(self, workflow: Any, username: str) -> bool:
-        await self._navigator._navigate_to_page(person_profile_url(username, "/"))
-        try:
-            if not await workflow._open_more_menu():
-                return False
-            return await self._click_visible_connect()
-        except OffLinkedInLandingError:
-            raise
-        except Exception:
-            return False
-
-    async def _click_visible_connect(self) -> bool:
-        for role in ("menuitem", "button", "link"):
-            locator = self._session.page.get_by_role(role, name="Connect", exact=True)
-            for index in range(await locator.count()):
-                candidate = locator.nth(index)
-                if await candidate.is_visible():
-                    async with linkedin_element(candidate, timeout=8000) as connect:
-                        await connect.click()
                     return True
         return False
 
