@@ -116,7 +116,7 @@ class ThreadNode(BaseModel):
 
 
 class Conversation(BaseModel):
-    """One LinkedIn messaging thread or inbox reference."""
+    """One direct-message thread or inbox reference."""
 
     platform: Platform
     thread_id: str | None = None

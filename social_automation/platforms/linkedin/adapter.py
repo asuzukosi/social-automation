@@ -156,7 +156,7 @@ class LinkedInAdapter:
         del post_id, limit
         return self._unsupported("LinkedIn nested comments are not yet structurally extractable")
 
-    async def get_inbox(self, limit: int) -> ReadResult:
+    async def get_inbox(self, limit: int, cursor: str | None = None) -> ReadResult:
         return inbox_result(await self._call("get_inbox", {"limit": limit}))
 
     async def get_conversation(

@@ -50,7 +50,7 @@ class PlatformAdapter(Protocol):
 
 
 class MessagingAdapter(Protocol):
-    async def get_inbox(self, limit: int) -> ReadResult: ...
+    async def get_inbox(self, limit: int, cursor: str | None = None) -> ReadResult: ...
 
     async def get_conversation(
         self, profile_id: str | None, thread_id: str | None, index: int

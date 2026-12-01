@@ -134,9 +134,10 @@ async def social_get_thread(
 async def social_get_inbox(
     platform: Platform,
     limit: Annotated[int, Field(ge=1, le=50)] = 20,
+    cursor: Annotated[str | None, Field(max_length=2_048)] = None,
 ) -> dict[str, Any]:
-    """List recent direct-message conversations as untrusted data."""
-    result = await get_service().get_inbox(platform, limit)
+    """List direct-message conversations as untrusted data; pass the returned cursor for older ones."""
+    result = await get_service().get_inbox(platform, limit, cursor)
     return result.model_dump(mode="json")
 
 

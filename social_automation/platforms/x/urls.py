@@ -8,6 +8,7 @@ from social_automation.core.models import ActionName, RenderedAction
 _HANDLE = re.compile(r"^[A-Za-z0-9_]{1,15}$")
 _POST_ID = re.compile(r"^[0-9]{1,30}$")
 _LIST_ID = _POST_ID
+_CONVERSATION_ID = re.compile(r"^[0-9]+(?:-[0-9]+)*$")
 
 
 def normalize_handle(value: str) -> str:
@@ -55,6 +56,13 @@ def normalize_list_id(value: str) -> str:
     if not _LIST_ID.fullmatch(list_id):
         raise ValueError("X list IDs must contain only digits")
     return list_id
+
+
+def normalize_conversation_id(value: str) -> str:
+    conversation_id = value.strip()
+    if not _CONVERSATION_ID.fullmatch(conversation_id):
+        raise ValueError("X conversation IDs contain numeric account IDs separated by hyphens")
+    return conversation_id
 
 
 def action_result_url(action: RenderedAction, native_id: str | None) -> str | None:

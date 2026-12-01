@@ -91,6 +91,32 @@ async def test_personal_x_feeds_stop_at_authentication_without_a_session(monkeyp
     assert all("uthentication required" in response["error"] for response in responses)
 
 
+async def test_x_dm_reads_stop_at_authentication_without_a_session(monkeypatch) -> None:
+    monkeypatch.delenv("X_COOKIES", raising=False)
+    monkeypatch.delenv("XACTIONS_SESSION_COOKIE", raising=False)
+    process = await asyncio.create_subprocess_exec(
+        "node",
+        str(WORKER),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+    )
+    requests = [
+        {"id": 1, "method": "get_inbox", "params": {"limit": 20}},
+        {
+            "id": 2,
+            "method": "get_conversation",
+            "params": {"profile_id": None, "thread_id": "100-200", "index": 0},
+        },
+    ]
+
+    payload = "".join(f"{json.dumps(request)}\n" for request in requests).encode()
+    stdout, _ = await process.communicate(payload)
+    responses = [json.loads(line) for line in stdout.splitlines()]
+
+    assert [response["id"] for response in responses] == [1, 2]
+    assert all("uthentication required" in response["error"] for response in responses)
+
+
 async def test_x_status_does_not_start_worker(monkeypatch) -> None:
     adapter = XAdapter()
     call = AsyncMock()

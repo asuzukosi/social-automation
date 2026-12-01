@@ -1,7 +1,6 @@
 from typing import Any
 
 from social_automation.core.models import (
-    AccessMode,
     AccountRef,
     ActionName,
     ActionResult,
@@ -14,12 +13,15 @@ from social_automation.core.models import (
     RenderedAction,
 )
 from social_automation.core.redaction import redact_error
-from social_automation.platforms.base import CONTENT_READ_OPERATIONS, READ_OPERATIONS
+from social_automation.platforms.base import READ_OPERATIONS
 from social_automation.platforms.x.auth import XAuthentication
+from social_automation.platforms.x.capabilities import capability
 from social_automation.platforms.x.mapping import post_from_row, thread_nodes
+from social_automation.platforms.x.messaging import conversation_result, inbox_result
 from social_automation.platforms.x.runtime import XRuntimePool
 from social_automation.platforms.x.urls import (
     action_result_url,
+    normalize_conversation_id,
     normalize_handle,
     normalize_list_id,
     normalize_post_id,
@@ -59,12 +61,9 @@ class XAdapter:
         return await self._authentication.logout()
 
     def capabilities(self) -> list[Capability]:
-        reads = [
-            self._capability(name, False, name in CONTENT_READ_OPERATIONS)
-            for name in READ_OPERATIONS
-        ]
+        reads = [capability(name, False, True) for name in READ_OPERATIONS]
         writes = [
-            self._capability(action.value, True, action in _SUPPORTED_WRITES)
+            capability(action.value, True, action in _SUPPORTED_WRITES)
             for action in ActionName
         ]
         return reads + writes
@@ -137,6 +136,22 @@ class XAdapter:
         completeness = Completeness.PARTIAL if data.get("hasMore") else Completeness.COMPLETE
         return ReadResult(completeness=completeness, cursor=data.get("cursor"), thread=nodes)
 
+    async def get_inbox(self, limit: int, cursor: str | None = None) -> ReadResult:
+        return inbox_result(
+            await self._call("get_inbox", {"limit": limit, "cursor": cursor}), limit
+        )
+
+    async def get_conversation(
+        self, profile_id: str | None = None, thread_id: str | None = None, index: int = 0
+    ) -> ReadResult:
+        profile_id = normalize_handle(profile_id) if profile_id else None
+        thread_id = normalize_conversation_id(thread_id) if thread_id else None
+        data = await self._call(
+            "get_conversation",
+            {"profile_id": profile_id, "thread_id": thread_id, "index": index},
+        )
+        return conversation_result(data, profile_id, thread_id)
+
     async def render_action(self, action: RenderedAction) -> RenderedAction:
         request = action.request
         if request.action not in _SUPPORTED_WRITES:
@@ -196,36 +211,6 @@ class XAdapter:
 
     async def _call(self, method: str, params: dict[str, object]) -> Any:
         return await self._runtime.call(method, params)
-
-    @staticmethod
-    def _capability(operation: str, write: bool, supported: bool = True) -> Capability:
-        restrictions = [
-            "Uses X's web HTTP interfaces, which may change without notice",
-            "Bulk automation is not supported" if write else "Reads are bounded",
-        ]
-        if operation == "get_feed":
-            restrictions.append(
-                "Supports home, following, list:<id>, X list URLs, and named account feeds"
-            )
-        return Capability(
-            operation=operation,
-            supported=supported,
-            write=write,
-            authentication="Local X browser session for writes and personal reads",
-            access=AccessMode.UNOFFICIAL_HTTP,
-            automation_allowed=supported and not write,
-            approval_required=supported and write,
-            reliably_confirmed=supported,
-            max_items_per_call=(
-                XAdapter._read_limit(operation) if supported and not write else None
-            ),
-            max_writes_per_confirmation=1 if supported and write else None,
-            restrictions=restrictions,
-        )
-
-    @staticmethod
-    def _read_limit(operation: str) -> int:
-        return {"get_thread": 200, "search": 25, "get_feed": 25}.get(operation, 1)
 
     @staticmethod
     def _find_id(data: object) -> str | None:
