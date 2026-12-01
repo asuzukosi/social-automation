@@ -1,9 +1,11 @@
 """Conservative LinkedIn writes through the imported visible browser."""
 
 import asyncio
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import quote_plus
 
 import linkedin_mcp_server.linkedin.connection as connection
 from linkedin_mcp_server.core.destination import linkedin_element
@@ -16,6 +18,10 @@ from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.session import PageSession
 
 from social_automation.platforms.linkedin.urls import validate_post_url
+
+# the top card's own controls; sidebar cards say "Invite <someone else> to connect"
+_CONNECT_NAME = re.compile(r"^(Connect|Invite .+ to connect)$")
+_PENDING_NAME = re.compile(r"^(Pending|Withdraw invitation.*|Pending, click to withdraw.*)$", re.I)
 
 
 class LinkedInBrowserActions:
@@ -113,6 +119,57 @@ class LinkedInBrowserActions:
         return self._unknown(
             "Submitted the invite dialog, but the updated connection state could not be verified"
         )
+
+    async def connect_from_top_card(
+        self,
+        extractor: Any,
+        username: str,
+        note: str | None,
+        fallback: dict[str, Any],
+    ) -> dict[str, Any]:
+        username = normalize_person_identifier(username)
+        workflow = extractor._connection
+        await self._navigator._navigate_to_page(person_profile_url(username, "/"))
+        card = self._session.page.locator("main section").first
+        if not await self._card_has_control(card, _CONNECT_NAME):
+            return fallback
+
+        await self._navigator._navigate_to_page(
+            f"https://www.linkedin.com/preload/custom-invite/?vanityName={quote_plus(username)}"
+        )
+        submitted, note_sent, limit_message = await workflow._submit_invite_dialog(note)
+        if limit_message is not None:
+            return {
+                **fallback,
+                "status": "custom_note_limit_reached",
+                "message": limit_message,
+                "note_sent": False,
+            }
+        if not submitted:
+            return self._unknown("The invite dialog could not be submitted")
+
+        await self._navigator._navigate_to_page(person_profile_url(username, "/"))
+        card = self._session.page.locator("main section").first
+        if await self._card_has_control(card, _PENDING_NAME):
+            return {
+                **fallback,
+                "status": "connected",
+                "confirmed": True,
+                "message": "Connection request sent. The profile now shows Pending.",
+                "note_sent": note_sent,
+            }
+        return self._unknown(
+            "Submitted the invite dialog, but the profile does not show Pending yet"
+        )
+
+    @staticmethod
+    async def _card_has_control(card: Any, name: re.Pattern[str]) -> bool:
+        for role in ("button", "link"):
+            locator = card.get_by_role(role, name=name)
+            for index in range(await locator.count()):
+                if await locator.nth(index).is_visible():
+                    return True
+        return False
 
     async def _open_more_connect(self, workflow: Any, username: str) -> bool:
         await self._navigator._navigate_to_page(person_profile_url(username, "/"))
