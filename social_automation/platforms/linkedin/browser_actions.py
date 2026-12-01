@@ -5,6 +5,7 @@ import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import quote_plus
 
 import linkedin_mcp_server.linkedin.connection as connection
 from linkedin_mcp_server.core.destination import linkedin_element
@@ -130,9 +131,12 @@ class LinkedInBrowserActions:
         workflow = extractor._connection
         await self._navigator._navigate_to_page(person_profile_url(username, "/"))
         card = self._session.page.locator("main section").first
-        if not await self._click_card_control(card, _CONNECT_NAME):
+        if not await self._card_has_control(card, _CONNECT_NAME):
             return fallback
 
+        await self._navigator._navigate_to_page(
+            f"https://www.linkedin.com/preload/custom-invite/?vanityName={quote_plus(username)}"
+        )
         submitted, note_sent, limit_message = await workflow._submit_invite_dialog(note)
         if limit_message is not None:
             return {
@@ -142,7 +146,7 @@ class LinkedInBrowserActions:
                 "note_sent": False,
             }
         if not submitted:
-            return self._unknown("Clicked Connect, but the invite dialog could not be submitted")
+            return self._unknown("The invite dialog could not be submitted")
 
         await self._navigator._navigate_to_page(person_profile_url(username, "/"))
         card = self._session.page.locator("main section").first
@@ -157,17 +161,6 @@ class LinkedInBrowserActions:
         return self._unknown(
             "Submitted the invite dialog, but the profile does not show Pending yet"
         )
-
-    async def _click_card_control(self, card: Any, name: re.Pattern[str]) -> bool:
-        for role in ("button", "link"):
-            locator = card.get_by_role(role, name=name)
-            for index in range(await locator.count()):
-                candidate = locator.nth(index)
-                if await candidate.is_visible():
-                    async with linkedin_element(candidate, timeout=8000) as control:
-                        await control.click()
-                    return True
-        return False
 
     @staticmethod
     async def _card_has_control(card: Any, name: re.Pattern[str]) -> bool:
